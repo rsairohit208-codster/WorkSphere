@@ -21,7 +21,7 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
     function isValidStr(val, minLen, maxLen) {
@@ -93,7 +93,7 @@ service cloud.firestore {
     }
 
     function projectExistsInWorkspace(wsId, pId) {
-      return isValidId(pId) && (exists(projectPath(wsId, pId)) || existsAfter(projectPath(wsId, pId)));
+      return isValidId(pId) && exists(projectPath(wsId, pId));
     }
 
     function isValidStringList(listVal, maxItems) {
@@ -365,7 +365,7 @@ service cloud.firestore {
         allow create: if isVerified() && isValidId(userId) && isValidId(workspaceId) && isOwner(userId)
           && isValidUserWorkspaceLink(incoming(), workspaceId)
           && incoming().joinedAt == request.time
-          && getAfter(memberPath(workspaceId, userId)).data.role == incoming().role;
+          && get(memberPath(workspaceId, userId)).data.role == incoming().role;
         allow update: if isVerified() && isValidId(userId) && isValidId(workspaceId) && isOwner(userId)
           && isValidUserWorkspaceLink(incoming(), workspaceId)
           && incoming().workspaceId == existing().workspaceId
@@ -384,9 +384,7 @@ service cloud.firestore {
         && isValidWorkspace(incoming(), workspaceId)
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && existsAfter(memberPath(workspaceId, request.auth.uid))
-        && getAfter(memberPath(workspaceId, request.auth.uid)).data.role == 'owner';
+        && incoming().updatedAt == request.time;
       allow update: if isVerified() && isValidId(workspaceId)
         && isValidWorkspace(incoming(), workspaceId)
         && incoming().workspaceId == existing().workspaceId
@@ -409,11 +407,10 @@ service cloud.firestore {
             (memberId == request.auth.uid
               && incoming().userId == request.auth.uid
               && incoming().role == 'owner'
-              && !exists(/databases/$(database)/documents/workspaces/$(workspaceId))
-              && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid)
+              && get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid)
             || (isAdminOrOwner(workspaceId)
               && incoming().role != 'owner'
-              && memberId.matches('^roster_[a-zA-Z0-9_\\-]+$'))
+              && memberId.matches('^roster_[a-zA-Z0-9_-]+$'))
           );
         allow update: if isVerified() && isValidId(workspaceId) && isValidId(memberId)
           && isValidMember(incoming(), workspaceId, memberId)

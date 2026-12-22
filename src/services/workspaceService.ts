@@ -124,8 +124,8 @@ export async function createWorkspace(
   const displayName = sanitizeStr(user.displayName || 'Workspace Owner', FIELD_LIMITS.displayName) || 'Workspace Owner';
 
   try {
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'workspaces', workspaceId), {
+    // Step 1: Create workspace root
+    await setDoc(doc(db, 'workspaces', workspaceId), {
       workspaceId,
       name: safeName,
       description: safeDesc,
@@ -134,7 +134,13 @@ export async function createWorkspace(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    batch.set(doc(db, 'workspaces', workspaceId, 'members', user.uid), {
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `workspaces/${workspaceId}`);
+  }
+
+  try {
+    // Step 2: Create owner membership record (rule verifies workspace.ownerId == uid)
+    await setDoc(doc(db, 'workspaces', workspaceId, 'members', user.uid), {
       memberId: user.uid,
       workspaceId,
       userId: user.uid,
@@ -148,6 +154,13 @@ export async function createWorkspace(
       joinedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `workspaces/${workspaceId}/members/${user.uid}`);
+  }
+
+  try {
+    // Step 3: Index workspace under user memberships & record creation activity
+    const batch = writeBatch(db);
     batch.set(doc(db, 'users', user.uid, 'memberships', workspaceId), {
       workspaceId,
       workspaceName: safeName,
@@ -169,7 +182,7 @@ export async function createWorkspace(
     await batch.commit();
     return workspaceId;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `workspaces/${workspaceId}`);
+    handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}/memberships/${workspaceId}`);
   }
 }
 
@@ -857,8 +870,8 @@ export async function createProjectFromTemplate(
   const safeName = sanitizeStr(input.name, FIELD_LIMITS.projectName);
 
   try {
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'workspaces', workspaceId, 'projects', projectId), {
+    // Commit parent project document first so child task/milestone rules pass plain exists()
+    await setDoc(doc(db, 'workspaces', workspaceId, 'projects', projectId), {
       projectId,
       workspaceId,
       name: safeName,
@@ -876,6 +889,8 @@ export async function createProjectFromTemplate(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+
+    const batch = writeBatch(db);
 
     const stepDays = Math.max(2, Math.floor(template.defaultDurationDays / Math.max(1, template.taskTitles.length)));
     template.taskTitles.forEach((title, idx) => {
@@ -945,10 +960,9 @@ export async function createSampleWorkspace(user: User): Promise<string> {
   const workspaceId = createSafeId('ws');
   const displayName = sanitizeStr(user.displayName || 'Alex Patel', FIELD_LIMITS.displayName) || 'Alex Patel';
 
-  // First atomic batch: workspace + owner + membership link
+  // Step 1: Create workspace root
   try {
-    const setupBatch = writeBatch(db);
-    setupBatch.set(doc(db, 'workspaces', workspaceId), {
+    await setDoc(doc(db, 'workspaces', workspaceId), {
       workspaceId,
       name: 'Northstar Digital',
       description: 'Centralized operations hub for client launches, product engineering, and brand engagements.',
@@ -957,7 +971,13 @@ export async function createSampleWorkspace(user: User): Promise<string> {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    setupBatch.set(doc(db, 'workspaces', workspaceId, 'members', user.uid), {
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `workspaces/${workspaceId}`);
+  }
+
+  // Step 2: Create owner membership record (rule verifies workspace.ownerId == uid)
+  try {
+    await setDoc(doc(db, 'workspaces', workspaceId, 'members', user.uid), {
       memberId: user.uid,
       workspaceId,
       userId: user.uid,
@@ -971,15 +991,20 @@ export async function createSampleWorkspace(user: User): Promise<string> {
       joinedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    setupBatch.set(doc(db, 'users', user.uid, 'memberships', workspaceId), {
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `workspaces/${workspaceId}/members/${user.uid}`);
+  }
+
+  // Step 3: Index workspace membership for the user
+  try {
+    await setDoc(doc(db, 'users', user.uid, 'memberships', workspaceId), {
       workspaceId,
       workspaceName: 'Northstar Digital',
       role: 'owner',
       joinedAt: serverTimestamp(),
     });
-    await setupBatch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `workspaces/${workspaceId}`);
+    handleFirestoreError(error, OperationType.CREATE, `users/${user.uid}/memberships/${workspaceId}`);
   }
 
   // Second atomic batch: realistic team roster, projects, tasks, milestones, docs, templates
@@ -1089,13 +1114,15 @@ export async function createSampleWorkspace(user: User): Promise<string> {
         budgetHours: 110,
       },
     ];
+    const projectsBatch = writeBatch(db);
     projects.forEach((p) => {
-      seedBatch.set(doc(db, 'workspaces', workspaceId, 'projects', p.projectId), {
+      projectsBatch.set(doc(db, 'workspaces', workspaceId, 'projects', p.projectId), {
         ...p,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     });
+    await projectsBatch.commit();
 
     const tasks: Omit<Task, 'createdAt' | 'updatedAt'>[] = [
       {
