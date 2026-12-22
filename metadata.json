@@ -1,0 +1,6 @@
+{
+  "name": "WorkSphere",
+  "description": "Centralized SaaS project management workspace for teams to plan, track, collaborate, and deliver projects across dashboards, boards, calendars, timelines, milestones, and reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
